@@ -1,0 +1,72 @@
+#!/bin/bash
+#PBS -N ijepa_wave3
+#PBS -q workq
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=12:00:00
+#PBS -j oe
+#PBS -o ijepa_wave3.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+set +u
+conda activate "${CONDA_ENV:-SimLBR}"
+set -u
+export PYTHONNOUSERSITE=1
+
+export CUDA_VISIBLE_DEVICES="${MIG_UUID:?Pass MIG_UUID}"
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT}"
+IMG_DIR="$DATA_ROOT/data/val2017"
+
+echo "=== [1/6] Wave 3 full deep suite on IN1K ViT-H/14 (enc_vs_tgt + layer_trace + erp_16x32 + m1_cleanctx) ==="
+python3 audit_wave3_deep.py \
+  --mode all --model-type ijepa \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/IN1K-vit.h.14-300e.pth.tar" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/wave3/deep_in1k_vith14_ep300" \
+  --max-images 1000 --batch-size 16 --n-draws 16 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== [2/6] Layer-trace control on MAE ViT-H/14 ==="
+python3 audit_wave3_deep.py \
+  --mode layer_trace --model-type mae \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/mae_pretrain_vit_huge.pth" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/wave3/layer_trace_mae" \
+  --max-images 500 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+
+for pair in \
+  "in1k_vith16-448_ep300:IN1K-vit.h.16-448px-300e.pth.tar:8" \
+  "in22k_vith14_ep66:IN22K-vit.h.14-900e.pth.tar:16" \
+  "in22k_vitg16_ep44:IN22K-vit.g.16-600e.pth.tar:8"; do
+  IFS=: read -r tag ckpt bs <<< "$pair"
+  raw="$DATA_ROOT/raw_ckpts/$ckpt"
+  if [ -s "$raw" ]; then
+    echo "=== enc_vs_tgt + m1_cleanctx: $tag ==="
+    python3 audit_wave3_deep.py \
+      --mode enc_vs_tgt --model-type ijepa \
+      --config "third_party/ijepa/configs/${tag}.yaml" \
+      --ckpt "$raw" --data-dir "$IMG_DIR" \
+      --out-dir "$DATA_ROOT/results/wave3/enc_vs_tgt_${tag}" \
+      --max-images 1000 --batch-size "$bs" --num-workers 2 --device cuda --dtype bf16
+    python3 audit_wave3_deep.py \
+      --mode m1_cleanctx --model-type ijepa \
+      --config "third_party/ijepa/configs/${tag}.yaml" \
+      --ckpt "$raw" --data-dir "$IMG_DIR" \
+      --out-dir "$DATA_ROOT/results/wave3/m1_cleanctx_${tag}" \
+      --max-images 1000 --batch-size "$bs" --n-draws 12 --num-workers 2 --device cuda --dtype bf16
+  fi
+done
+
+V2_CKPT="$DATA_ROOT/raw_ckpts/vitl.pt"
+if [ -s "$V2_CKPT" ] && [ -d "third_party/vjepa2" ]; then
+  echo "=== [6/6] V-JEPA 2 ViT-L tiled-RoPE (repeat vs repeat_interleave) audit ==="
+  python3 audit_vjepa2_rope.py \
+    --ckpt "$V2_CKPT" --data-dir "$IMG_DIR" \
+    --out-dir "$DATA_ROOT/results/wave3/vjepa2_rope_audit" \
+    --max-images 1000 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+fi
+
+echo "=== WAVE 3 DEEP COMPLETE ==="
