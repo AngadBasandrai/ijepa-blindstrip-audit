@@ -77,7 +77,10 @@ def main():
     in_mb = os.path.getsize(args.in_ckpt) / (1024 ** 2)
     print(f"Loading checkpoint {args.in_ckpt} ({in_mb:.1f} MiB) on CPU...", flush=True)
     # Official Meta .pth.tar checkpoints contain non-tensor metadata (epoch, opt, etc.)
-    ckpt = torch.load(args.in_ckpt, map_location="cpu", weights_only=False)
+    try:
+        ckpt = torch.load(args.in_ckpt, map_location="cpu", weights_only=False)
+    except TypeError:
+        ckpt = torch.load(args.in_ckpt, map_location="cpu")
     print(f"Checkpoint keys: {sorted(ckpt.keys())}", flush=True)
 
     missing_keys = [k for k in ("encoder", "predictor", "target_encoder") if k not in ckpt]

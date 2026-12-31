@@ -130,7 +130,10 @@ def build_models(cfg, smoke_test=False):
 
 
 def load_weights(encoder, predictor, target_encoder, ckpt_path):
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    try:
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    except TypeError:
+        ckpt = torch.load(ckpt_path, map_location="cpu")
     for name, mod in (("encoder", encoder), ("predictor", predictor), ("target_encoder", target_encoder)):
         sd = strip_module_prefix(ckpt[name])
         mod.load_state_dict(sd, strict=True)
@@ -256,7 +259,7 @@ def run_batch(
     for key in ((0, 0), (0, 1), (1, 0), (1, 1)):
         v = views[key]
         assert v.shape[-2] == G * p and v.shape[-1] == G * p, "Must run at native crop_size!"
-        with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+        with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=amp_enabled):
             hr = target_encoder(v)  # (B, G*G, D)
         hr_f = hr.float()
         hl_f = F.layer_norm(hr_f, (hr_f.size(-1),))  # exact training target
@@ -325,7 +328,7 @@ def run_batch(
     h_m2 = torch.gather(h_views[(0, 0)], dim=1, index=tgt_gather)  # (B, mt_sz^2, D)
     for cname, cidx in ctxs_m2.items():
         cidx_b = cidx[:B]
-        with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+        with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=amp_enabled):
             zc = encoder(views[(0, 0)], masks=[cidx_b])
             zp = predictor(zc, masks_x=[cidx_b], masks=[tgt_idx_m2[:B]])
         zp_f = zp.float()
@@ -349,7 +352,7 @@ def run_batch(
             masks_enc, masks_pred = blocks_to_view_masks(blocks, G, oy, ox, device, B)
             if masks_enc is None:
                 continue
-            with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+            with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=amp_enabled):
                 z_ctx = encoder(views[key], masks=masks_enc)
                 z_pred = predictor(z_ctx, masks_x=masks_enc, masks=masks_pred)  # (n_pred*B, K_t, D)
 
@@ -472,7 +475,7 @@ def eval_ridge_on_test(test_loader, target_encoder, G, p, D, pix_dim, W_ridge, y
 
         for key in ((0, 0), (0, 1), (1, 0), (1, 1)):
             oy, ox = key
-            with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+            with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=amp_enabled):
                 hr = target_encoder(views[key])
             hf = F.layer_norm(hr.float(), (D,)).cpu().numpy().astype(np.float64)  # (B, G*G, D)
             ones = np.ones((B, G * G, 1), dtype=np.float64)

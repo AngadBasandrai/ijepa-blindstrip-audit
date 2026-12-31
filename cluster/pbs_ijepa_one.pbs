@@ -24,7 +24,7 @@ N_DRAWS="${N_DRAWS:-16}"
 BATCH_SIZE="${BATCH_SIZE:-16}"
 
 CONFIG="third_party/ijepa/configs/${MODEL_TAG}.yaml"
-CKPT="$DATA_ROOT/slim_ckpts/${MODEL_TAG}_bf16.pt"
+CKPT="${CKPT:-$DATA_ROOT/slim_ckpts/${MODEL_TAG}_bf16.pt}"
 DATA_DIR="${DATA_DIR:-$DATA_ROOT/data/val2017}"
 OUT_DIR="$DATA_ROOT/results/runs/${MODEL_TAG}"
 mkdir -p "$OUT_DIR"

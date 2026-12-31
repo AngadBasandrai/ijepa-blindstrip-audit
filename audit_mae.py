@@ -29,7 +29,10 @@ def load_mae_model(ckpt_path, model_name="vit_huge_patch14_224", smoke_test=Fals
         return model, {"smoke_test": True, "arch": "vit_tiny_patch16_224"}
 
     model = timm.create_model(model_name, pretrained=False, num_classes=0)
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    try:
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    except TypeError:
+        ckpt = torch.load(ckpt_path, map_location="cpu")
     sd = ckpt["model"] if "model" in ckpt else ckpt
     # Drop decoder weights gracefully with strict=False
     msg = model.load_state_dict(sd, strict=False)
@@ -141,7 +144,7 @@ def main():
                 views = extract_views(full_imgs, G, patch_size)
                 h_views, h_raw = {}, {}
                 for key in ((0, 0), (0, 1), (1, 0), (1, 1)):
-                    with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+                    with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=amp_enabled):
                         hr = forward_patch_tokens(model, views[key])
                     hr_f = hr.float()
                     h_raw[key] = hr_f
@@ -228,7 +231,7 @@ def main():
         pix_np = pix_patches.numpy().astype(np.float64)
         for key in ((0, 0), (0, 1), (1, 0), (1, 1)):
             oy, ox = key
-            with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            with torch.no_grad(), torch.cuda.amp.autocast(dtype=torch.bfloat16, enabled=use_bf16):
                 hr = forward_patch_tokens(model, views[key])
             hf = F.layer_norm(hr.float(), (D,)).cpu().numpy().astype(np.float64)
             Xb = np.concatenate([hf, np.ones((B, G * G, 1), dtype=np.float64)], axis=-1)
