@@ -1,7 +1,7 @@
 #!/bin/bash
 #PBS -N mae_control
 #PBS -q workq
-#PBS -l select=1:ncpus=32:ngpus=1
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
 #PBS -l walltime=06:00:00
 #PBS -j oe
 #PBS -o mae_control.log
