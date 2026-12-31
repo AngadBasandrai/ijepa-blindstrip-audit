@@ -1,0 +1,35 @@
+#!/bin/bash
+#PBS -N ijepa_causal
+#PBS -q workq
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=16:00:00
+#PBS -j oe
+#PBS -o ijepa_causal.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+set +u
+conda activate "${CONDA_ENV:-SimLBR}"
+set -u
+export PYTHONNOUSERSITE=1
+
+export CUDA_VISIBLE_DEVICES="${MIG_UUID:?Pass MIG_UUID}"
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT}"
+IMG_DIR="$DATA_ROOT/data/val2017"
+
+echo "=== Phase 2 Causal Confirmation: 2x2 Ablation (ViT-Small/16, 2 seeds, 250 epochs) ==="
+python3 train_ijepa_causal.py \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/causal_2x2_vits16" \
+  --arch vit_small \
+  --epochs 250 \
+  --batch-size 64 \
+  --n-train 4000 \
+  --n-eval 1000 \
+  --lr 5e-4 \
+  --seeds 0 1 \
+  --device cuda
+
+echo "=== CAUSAL 2x2 COMPLETE ==="

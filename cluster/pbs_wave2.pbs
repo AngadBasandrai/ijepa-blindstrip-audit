@@ -1,0 +1,81 @@
+#!/bin/bash
+#PBS -N ijepa_wave2
+#PBS -q workq
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=16:00:00
+#PBS -j oe
+#PBS -o ijepa_wave2.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+set +u
+conda activate "${CONDA_ENV:-SimLBR}"
+set -u
+export PYTHONNOUSERSITE=1
+
+export CUDA_VISIBLE_DEVICES="${MIG_UUID:?Pass MIG_UUID}"
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT}"
+IMG_DIR="$DATA_ROOT/data/val2017"
+ANN_JSON="$DATA_ROOT/data/annotations/instances_val2017.json"
+
+echo "=== [1/8] High-power full 5,000-image H/14 IN-1k (24 draws) ==="
+python3 audit_ijepa.py \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/IN1K-vit.h.14-300e.pth.tar" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/runs/in1k_vith14_ep300_5k" \
+  --max-images 5000 --n-draws 24 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+
+for pair in \
+  "in1k_vith16-448_ep300:IN1K-vit.h.16-448px-300e.pth.tar:8" \
+  "in22k_vith14_ep66:IN22K-vit.h.14-900e.pth.tar:16" \
+  "in22k_vitg16_ep44:IN22K-vit.g.16-600e.pth.tar:8"; do
+  IFS=: read -r tag ckpt bs <<< "$pair"
+  raw="$DATA_ROOT/raw_ckpts/$ckpt"
+  if [ -s "$raw" ]; then
+    echo "=== seam_hflip: $tag ==="
+    python3 audit_seam_and_hflip.py \
+      --model-type ijepa \
+      --config "third_party/ijepa/configs/${tag}.yaml" \
+      --ckpt "$raw" --data-dir "$IMG_DIR" \
+      --out-dir "$DATA_ROOT/results/extras/seam_hflip_${tag}" \
+      --max-images 2000 --batch-size "$bs" --num-workers 2 --device cuda --dtype bf16
+    if [ -s "$ANN_JSON" ]; then
+      echo "=== coco_dense: $tag ==="
+      python3 audit_coco_dense.py \
+        --model-type ijepa \
+        --config "third_party/ijepa/configs/${tag}.yaml" \
+        --ckpt "$raw" --ann-json "$ANN_JSON" --img-dir "$IMG_DIR" \
+        --out-dir "$DATA_ROOT/results/extras/coco_dense_${tag}" \
+        --max-images 2000 --batch-size "$bs" --num-workers 2 --device cuda --dtype bf16
+    fi
+  fi
+done
+
+echo "=== M2 Location Sweep + M1 Scale Sweep (all 4 I-JEPA checkpoints) ==="
+python3 audit_m2_sweep.py \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/IN1K-vit.h.14-300e.pth.tar" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/extras/m2_sweep_in1k_vith14_ep300" \
+  --max-images 2000 --batch-size 16 --num-workers 2 --run-scale-sweep --scale-draws 10 --device cuda --dtype bf16
+
+for pair in \
+  "in1k_vith16-448_ep300:IN1K-vit.h.16-448px-300e.pth.tar:8" \
+  "in22k_vith14_ep66:IN22K-vit.h.14-900e.pth.tar:16" \
+  "in22k_vitg16_ep44:IN22K-vit.g.16-600e.pth.tar:8"; do
+  IFS=: read -r tag ckpt bs <<< "$pair"
+  raw="$DATA_ROOT/raw_ckpts/$ckpt"
+  if [ -s "$raw" ]; then
+    echo "=== M2 Location Sweep: $tag ==="
+    python3 audit_m2_sweep.py \
+      --config "third_party/ijepa/configs/${tag}.yaml" \
+      --ckpt "$raw" --data-dir "$IMG_DIR" \
+      --out-dir "$DATA_ROOT/results/extras/m2_sweep_${tag}" \
+      --max-images 2000 --batch-size "$bs" --num-workers 2 --device cuda --dtype bf16
+  fi
+done
+
+echo "=== WAVE 2 COMPLETE ==="

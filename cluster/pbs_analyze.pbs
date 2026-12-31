@@ -11,7 +11,9 @@ cd "$PBS_O_WORKDIR"
 
 source /apps/compilers/anaconda3/etc/profile.d/conda.sh
 CONDA_ENV="${CONDA_ENV:-ijepa_audit}"
+set +u
 conda activate "$CONDA_ENV"
+set -u
 export PYTHONNOUSERSITE=1
 
 DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT via qsub -v DATA_ROOT=/Data1/USER/ijepa_audit}"
