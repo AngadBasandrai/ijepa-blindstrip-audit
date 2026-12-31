@@ -304,6 +304,51 @@ def plot_exposure_vs_error(model_name, err_map, exp_npz, out_png):
     plt.close(fig)
 
 
+def plot_exposure_law_scatter(results, exposure_dir, out_png):
+    law_models = []
+    for m, e in results.items():
+        if "m1" not in e:
+            continue
+        cfg_name = MODEL_TO_EXPOSURE_CFG.get(m, os.path.splitext(e["summary"].get("config", ""))[0])
+        exp_path = os.path.join(exposure_dir, f"ijepa_exposure_{cfg_name}.npz")
+        if os.path.isfile(exp_path):
+            law_models.append((m, cfg_name, exp_path))
+    if not law_models:
+        return
+    # Note: raw m1 l1_map loaded directly from each run dir by caller if passed; stored summary doesn't hold grids.
+    # Here we skip if caller didn't supply _m1_l1_map.
+    valid = [(m, c, p, results[m].get("_m1_l1_map")) for (m, c, p) in law_models if results[m].get("_m1_l1_map") is not None]
+    if not valid:
+        return
+    fig, axes = plt.subplots(2, len(valid), figsize=(4.2 * len(valid), 7.2), constrained_layout=True)
+    if len(valid) == 1:
+        axes = axes[:, None]
+    eps = 1e-6
+    for j, (m, c, exp_path, err_map) in enumerate(valid):
+        exp_npz = np.load(exp_path)
+        for i, (ekey, label) in enumerate([("original_enc_map", "log(ctx exposure)"), ("original_pred_map", "log(tgt exposure)")]):
+            ax = axes[i, j]
+            ex = exp_npz[ekey]
+            if ex.shape != err_map.shape:
+                continue
+            mask = np.isfinite(err_map)
+            x = np.log(ex[mask] + eps)
+            y = err_map[mask]
+            zero_hole = ex[mask] == 0
+            ax.scatter(x[~zero_hole], y[~zero_hole], s=10, alpha=0.55, label="seen cells")
+            if zero_hole.any():
+                ax.scatter(x[zero_hole], y[zero_hole], s=16, alpha=0.85, color="crimson", label="zero-hit hole")
+            rho, _ = spearmanr(x, y)
+            ax.set_title(f"{m}\n{label} (ρ={rho:+.3f})", fontsize=9)
+            ax.set_xlabel(label)
+            if j == 0:
+                ax.set_ylabel("M1 L1 error")
+            ax.legend(fontsize=7)
+    fig.suptitle("Exposure → Fault Law Across Checkpoints", fontsize=12)
+    fig.savefig(out_png, dpi=140)
+    plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exposure-dir", required=True)
@@ -333,6 +378,7 @@ def main():
         if os.path.isfile(m1_path):
             m1 = np.load(m1_path)
             entry["m1"] = analyze_m1(m1, args.n_boot, args.seed)
+            entry["_m1_l1_map"] = m1["l1_map"]
             exp_cfg = MODEL_TO_EXPOSURE_CFG.get(m)
             if exp_cfg is None:
                 # Match by config filename if smoke-test or renamed folder
@@ -361,9 +407,14 @@ def main():
 
     plot_asymmetry_bars(results, os.path.join(args.out_dir, "fig_asymmetry_bars.png"))
     plot_m2(results, os.path.join(args.out_dir, "fig_m2_context_ablation.png"))
+    plot_exposure_law_scatter(results, args.exposure_dir, os.path.join(args.out_dir, "fig_exposure_law.png"))
 
+    serializable = {
+        m: {k: v for k, v in e.items() if not k.startswith("_")}
+        for m, e in results.items()
+    }
     with open(os.path.join(args.out_dir, "analysis_summary.json"), "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
+        json.dump(serializable, f, indent=2)
 
     lines = [
         "# I-JEPA Blind-Strip Audit — Analysis Report",

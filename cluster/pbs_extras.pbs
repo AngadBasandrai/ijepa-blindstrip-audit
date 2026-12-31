@@ -1,0 +1,76 @@
+#!/bin/bash
+#PBS -N ijepa_extras
+#PBS -q workq
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=08:00:00
+#PBS -j oe
+#PBS -o ijepa_extras.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+CONDA_ENV="${CONDA_ENV:-SimLBR}"
+conda activate "$CONDA_ENV"
+export PYTHONNOUSERSITE=1
+
+export CUDA_VISIBLE_DEVICES="${MIG_UUID:?Pass MIG_UUID}"
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT}"
+IMG_DIR="$DATA_ROOT/data/val2017"
+ANN_JSON="$DATA_ROOT/data/annotations/instances_val2017.json"
+H14_CKPT="$DATA_ROOT/raw_ckpts/IN1K-vit.h.14-300e.pth.tar"
+MAE_CKPT="$DATA_ROOT/raw_ckpts/mae_pretrain_vit_huge.pth"
+VJEPA2_CKPT="$DATA_ROOT/raw_ckpts/vitl.pt"
+
+echo "=== [1/5] Hflip mirror + Circular-roll seam test (I-JEPA ViT-H/14 IN-1k) ==="
+python3 audit_seam_and_hflip.py \
+  --model-type ijepa \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$H14_CKPT" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/extras/seam_hflip_vith14" \
+  --max-images 2000 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== [2/5] Hflip mirror + Circular-roll seam test (MAE ViT-H/14 control) ==="
+python3 audit_seam_and_hflip.py \
+  --model-type mae \
+  --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+  --ckpt "$MAE_CKPT" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/extras/seam_hflip_mae" \
+  --max-images 2000 --batch-size 32 --num-workers 2 --device cuda --dtype bf16
+
+if [ -s "$ANN_JSON" ]; then
+  echo "=== [3/5] COCO semantic dense probe (I-JEPA ViT-H/14 IN-1k) ==="
+  python3 audit_coco_dense.py \
+    --model-type ijepa \
+    --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+    --ckpt "$H14_CKPT" \
+    --ann-json "$ANN_JSON" --img-dir "$IMG_DIR" \
+    --out-dir "$DATA_ROOT/results/extras/coco_dense_vith14" \
+    --max-images 2000 --batch-size 32 --num-workers 2 --device cuda --dtype bf16
+
+  echo "=== [4/5] COCO semantic dense probe (MAE ViT-H/14 control) ==="
+  python3 audit_coco_dense.py \
+    --model-type mae \
+    --config third_party/ijepa/configs/in1k_vith14_ep300.yaml \
+    --ckpt "$MAE_CKPT" \
+    --ann-json "$ANN_JSON" --img-dir "$IMG_DIR" \
+    --out-dir "$DATA_ROOT/results/extras/coco_dense_mae" \
+    --max-images 2000 --batch-size 32 --num-workers 2 --device cuda --dtype bf16
+else
+  echo "Skipping COCO dense probe: $ANN_JSON not found"
+fi
+
+if [ -s "$VJEPA2_CKPT" ] && [ -d "third_party/vjepa2" ]; then
+  echo "=== [5/5] V-JEPA 2 ViT-L bug-free JEPA control (M3) ==="
+  python3 audit_vjepa2_control.py \
+    --ckpt "$VJEPA2_CKPT" \
+    --data-dir "$IMG_DIR" \
+    --out-dir "$DATA_ROOT/results/runs/vjepa2_vitl" \
+    --max-images 2000 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+else
+  echo "Skipping V-JEPA 2 control: checkpoint or repo missing"
+fi
+
+echo "=== EXTRAS COMPLETE ==="
