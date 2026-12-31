@@ -1,0 +1,42 @@
+#!/bin/bash
+#PBS -N ijepa_slim_ckpts
+#PBS -q cpuq
+#PBS -l select=1:ncpus=16
+#PBS -l walltime=04:00:00
+#PBS -j oe
+#PBS -o slim_ckpts.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+CONDA_ENV="${CONDA_ENV:-ijepa_audit}"
+conda activate "$CONDA_ENV"
+export PYTHONNOUSERSITE=1
+
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT via qsub -v DATA_ROOT=/Data1/USER/ijepa_audit}"
+mkdir -p "$DATA_ROOT/slim_ckpts"
+
+slim_one() {
+  local cfg="$1"
+  local raw="$2"
+  local out="$3"
+  if [ -s "$raw" ]; then
+    echo "=== Slimming $(basename "$raw") ==="
+    python3 slim_ckpt.py \
+      --config "third_party/ijepa/configs/${cfg}" \
+      --in-ckpt "$raw" \
+      --out-ckpt "$out" \
+      --dtype bf16
+  else
+    echo "Skipping missing $raw"
+  fi
+}
+
+slim_one "in1k_vith14_ep300.yaml" "$DATA_ROOT/raw_ckpts/IN1K-vit.h.14-300e.pth.tar" "$DATA_ROOT/slim_ckpts/in1k_vith14_ep300_bf16.pt"
+slim_one "in1k_vith16-448_ep300.yaml" "$DATA_ROOT/raw_ckpts/IN1K-vit.h.16-448px-300e.pth.tar" "$DATA_ROOT/slim_ckpts/in1k_vith16-448_ep300_bf16.pt"
+slim_one "in22k_vith14_ep66.yaml" "$DATA_ROOT/raw_ckpts/IN22K-vit.h.14-900e.pth.tar" "$DATA_ROOT/slim_ckpts/in22k_vith14_ep66_bf16.pt"
+slim_one "in22k_vitg16_ep44.yaml" "$DATA_ROOT/raw_ckpts/IN22K-vit.g.16-600e.pth.tar" "$DATA_ROOT/slim_ckpts/in22k_vitg16_ep44_bf16.pt"
+
+echo "=== Slimming complete ==="
+ls -lh "$DATA_ROOT/slim_ckpts"

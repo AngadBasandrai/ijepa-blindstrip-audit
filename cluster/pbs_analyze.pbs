@@ -1,0 +1,29 @@
+#!/bin/bash
+#PBS -N ijepa_analyze
+#PBS -q cpuq
+#PBS -l select=1:ncpus=16
+#PBS -l walltime=02:00:00
+#PBS -j oe
+#PBS -o ijepa_analyze.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+CONDA_ENV="${CONDA_ENV:-ijepa_audit}"
+conda activate "$CONDA_ENV"
+export PYTHONNOUSERSITE=1
+
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT via qsub -v DATA_ROOT=/Data1/USER/ijepa_audit}"
+EXPOSURE_DIR="${EXPOSURE_DIR:-$PBS_O_WORKDIR/exposure}"
+RUNS_DIR="$DATA_ROOT/results/runs"
+OUT_DIR="$DATA_ROOT/results/analysis"
+
+python3 analyze_audit.py \
+  --exposure-dir "$EXPOSURE_DIR" \
+  --runs-dir "$RUNS_DIR" \
+  --out-dir "$OUT_DIR" \
+  --n-boot 10000
+
+echo "=== Finished analysis ==="
+ls -lh "$OUT_DIR"
