@@ -1,0 +1,51 @@
+#!/bin/bash
+#PBS -N ijepa_w4_5k
+#PBS -q workq
+#PBS -l select=1:ncpus=8:ngpus=1:mem=32gb
+#PBS -l walltime=16:00:00
+#PBS -j oe
+#PBS -o ijepa_w4_5k.log
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"
+source /apps/compilers/anaconda3/etc/profile.d/conda.sh
+set +u
+conda activate "${CONDA_ENV:-SimLBR}"
+set -u
+export PYTHONNOUSERSITE=1
+export CUDA_VISIBLE_DEVICES="${MIG_UUID:?Pass MIG_UUID}"
+DATA_ROOT="${DATA_ROOT:?Pass DATA_ROOT}"
+IMG_DIR="$DATA_ROOT/data/val2017"
+
+echo "=== [1/4] Full 5,000-image H/14 IN-22k ==="
+python3 audit_ijepa.py \
+  --config third_party/ijepa/configs/in22k_vith14_ep66.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/IN22K-vit.h.14-900e.pth.tar" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/runs/in22k_vith14_ep66_5k" \
+  --max-images 5000 --n-draws 24 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== [2/4] Full 5,000-image g/16 IN-22k ==="
+python3 audit_ijepa.py \
+  --config third_party/ijepa/configs/in22k_vitg16_ep44.yaml \
+  --ckpt "$DATA_ROOT/raw_ckpts/IN22K-vit.g.16-600e.pth.tar" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/runs/in22k_vitg16_ep44_5k" \
+  --max-images 5000 --n-draws 24 --batch-size 8 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== [3/4] Full 5,000-image MAE ViT-H/14 control ==="
+python3 audit_mae.py \
+  --ckpt "$DATA_ROOT/raw_ckpts/mae_pretrain_vit_huge.pth" \
+  --model-name vit_huge_patch14_224 \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/runs/mae_vith14_5k" \
+  --max-images 5000 --batch-size 32 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== [4/4] Full 5,000-image V-JEPA 2 ViT-L control ==="
+python3 audit_vjepa2_control.py \
+  --ckpt "$DATA_ROOT/raw_ckpts/vitl.pt" \
+  --data-dir "$IMG_DIR" \
+  --out-dir "$DATA_ROOT/results/runs/vjepa2_vitl_5k" \
+  --max-images 5000 --batch-size 16 --num-workers 2 --device cuda --dtype bf16
+
+echo "=== WAVE 4 5K COMPLETE ==="
